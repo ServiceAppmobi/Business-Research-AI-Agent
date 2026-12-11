@@ -1,27 +1,26 @@
 from app import research
 
-class FakeResponse:
-    def raise_for_status(self):
-        return None
-    def json(self):
-        return {"results": [
-            {"title": "Market report", "url": "https://example.com/report", "content": "Relevant market evidence", "score": 0.9},
-            {"title": "Market report duplicate", "url": "https://example.com/report", "content": "Duplicate", "score": 0.8},
-        ]}
 
-def test_search_returns_empty_without_api_key(monkeypatch):
-    monkeypatch.setattr(research.settings, "tavily_api_key", "")
+def test_search_skips_failed_queries_gracefully(monkeypatch):
+    def fake_search(query, max_results=5):
+        raise RuntimeError("temporary search error")
+
+    monkeypatch.setattr(research, "_free_search", fake_search)
     assert research.search_web("Acme", "Software", "Spain", "Market entry") == []
 
-def test_search_deduplicates_urls_and_uses_bearer_auth(monkeypatch):
-    monkeypatch.setattr(research.settings, "tavily_api_key", "test-key")
+
+def test_search_deduplicates_urls_without_api_key(monkeypatch):
     calls = []
-    def fake_post(url, **kwargs):
-        calls.append((url, kwargs))
-        return FakeResponse()
-    monkeypatch.setattr(research.requests, "post", fake_post)
+
+    def fake_search(query, max_results=5):
+        calls.append((query, max_results))
+        return [
+            {"title": "Market report", "url": "https://example.com/report", "content": "Relevant market evidence", "score": None},
+            {"title": "Market report duplicate", "url": "https://example.com/report", "content": "Duplicate", "score": None},
+        ]
+
+    monkeypatch.setattr(research, "_free_search", fake_search)
     results = research.search_web("Acme", "Software", "Spain", "Market entry")
     assert len(results) == 1
     assert results[0]["url"] == "https://example.com/report"
-    assert calls[0][1]["headers"]["Authorization"] == "Bearer test-key"
     assert len(calls) == 5

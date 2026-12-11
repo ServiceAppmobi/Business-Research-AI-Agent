@@ -1,11 +1,35 @@
-import requests
 from app.config import settings
 
-def search_web(company: str, industry: str, target_market: str, research_goal: str) -> list[dict]:
-    """Retrieve source snippets from Tavily; failed individual queries are skipped."""
-    if not settings.tavily_api_key:
-        return []
 
+def _free_search(query: str, max_results: int = 5) -> list[dict]:
+    """Free public web search via ddgs (no paid Tavily API key required)."""
+    from ddgs import DDGS
+
+    for backend in ("yandex", "duckduckgo", "bing", "brave", "yahoo"):
+        try:
+            raw = list(DDGS().text(query, max_results=max_results, backend=backend))
+        except Exception:
+            continue
+        results = []
+        seen = set()
+        for item in raw:
+            url = (item.get("href") or item.get("url") or "").strip()
+            if not url.startswith(("http://", "https://")) or url in seen:
+                continue
+            seen.add(url)
+            results.append({
+                "title": (item.get("title") or "").strip(),
+                "url": url,
+                "content": (item.get("body") or item.get("content") or "").strip(),
+                "score": None,
+            })
+        if results:
+            return results
+    return []
+
+
+def search_web(company: str, industry: str, target_market: str, research_goal: str) -> list[dict]:
+    """Retrieve source snippets via free public web search; failed individual queries are skipped."""
     queries = [
         f"{industry} market size trends {target_market}",
         f"{industry} competitors companies {target_market}",
@@ -18,26 +42,11 @@ def search_web(company: str, industry: str, target_market: str, research_goal: s
 
     for query in queries:
         try:
-            response = requests.post(
-                "https://api.tavily.com/search",
-                headers={"Authorization": f"Bearer {settings.tavily_api_key}"},
-                json={
-                    "query": query,
-                    "search_depth": "basic",
-                    "topic": "general",
-                    "max_results": 5,
-                    "chunks_per_source": 2,
-                    "include_answer": False,
-                    "include_raw_content": False,
-                },
-                timeout=25,
-            )
-            response.raise_for_status()
-            payload = response.json()
-        except requests.RequestException:
+            items = _free_search(query, max_results=5)
+        except Exception:
             continue
 
-        for item in payload.get("results", []):
+        for item in items:
             url = item.get("url", "")
             if not url or url in seen:
                 continue
@@ -53,10 +62,7 @@ def search_web(company: str, industry: str, target_market: str, research_goal: s
 
 
 def search_business_leads(industry: str, target_market: str, ideal_customer: str) -> list[dict]:
-    """Find public company-level information; never harvest personal contact details."""
-    if not settings.tavily_api_key:
-        return []
-
+    """Find public company-level information via free web search; never harvest personal contact details."""
     queries = [
         f"companies {industry} {target_market}",
         f"{industry} businesses serving {target_market}",
@@ -67,21 +73,10 @@ def search_business_leads(industry: str, target_market: str, ideal_customer: str
     seen = set()
     for query in queries:
         try:
-            response = requests.post(
-                "https://api.tavily.com/search",
-                headers={"Authorization": f"Bearer {settings.tavily_api_key}"},
-                json={
-                    "query": query, "search_depth": "basic", "topic": "general",
-                    "max_results": 5, "chunks_per_source": 2,
-                    "include_answer": False, "include_raw_content": False,
-                },
-                timeout=25,
-            )
-            response.raise_for_status()
-            payload = response.json()
-        except requests.RequestException:
+            items = _free_search(query, max_results=5)
+        except Exception:
             continue
-        for item in payload.get("results", []):
+        for item in items:
             url = item.get("url", "")
             if not url or url in seen:
                 continue
