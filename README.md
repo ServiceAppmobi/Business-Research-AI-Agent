@@ -17,6 +17,7 @@ Multilingual business research reports powered by Google Gemini, Tavily web rese
 - Customer portal at `/portal` for order status, report preview, and PDF download
 - IP-based rate limits on public API endpoints (research: 5/min, lead finder: 5/min, checkout: 10/min; global default: 120/min)
 - Optional transactional email delivery through Resend: secure order credentials after checkout and report-ready notification
+- Pre-send email verification (syntax + MX via DNS-over-HTTPS + SMTP RCPT probe, `unverified` when port 25 is blocked) and a persistent suppression list in SQLite: hard bounce / mailbox full / user unknown / complained / suppressed addresses are never emailed again, soft bounces pause and suppress after 3 attempts; skip reasons and bounce rate are logged (see `app/email_verification.py`)
 
 ## Research quality and limitations
 
@@ -38,7 +39,10 @@ Lead Finder returns research candidates based on public company-level snippets. 
 - `PRODUCT_CURRENCY`: defaults to `pln`
 - Report pricing is defined in `app/payments.py`: Basic PLN 49, Professional PLN 99, Premium PLN 199. Checkout accepts `plan` (`basic`, `professional`, or `premium`); omitted plan defaults to Professional.
 - `APP_BASE_URL`: public HTTPS origin of this app
-- `DATABASE_PATH`: SQLite database path
+- `DATABASE_PATH`: SQLite database path (also holds the email suppression list and delivery stats)
+- `EMAIL_VERIFICATION`: `0` disables pre-send verification/suppression checks (default on)
+- `EMAIL_SMTP_PROBE`: `0` limits verification to syntax + MX (default on; probe failures are `unverified`, never a rejection)
+- `EMAIL_SMTP_TIMEOUT`: SMTP probe timeout in seconds (default 5)
 
 The same Stripe account API key can be used as in `working-ebook-agent` if it has the required permissions. The webhook signing secret is unique per endpoint: create a new endpoint for this service and set its new `whsec_` value. Stripe Connect destination transfers and platform fees are not copied because this product sells its own reports.
 
