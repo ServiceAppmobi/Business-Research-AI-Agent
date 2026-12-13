@@ -1,7 +1,20 @@
 import base64
 
-from app import email
+import pytest
+
+from app import email, email_verification
 from app.config import settings
+
+
+@pytest.fixture(autouse=True)
+def stub_verification(monkeypatch, tmp_path):
+    # buyer@example.com has a null MX; stub verification + use a temp
+    # suppression DB so these tests exercise the Resend payload only.
+    monkeypatch.setattr(settings, "database_path", str(tmp_path / "db.sqlite3"))
+    monkeypatch.setattr(email_verification, "verify_email", lambda *a, **k: {
+        "sendable": True, "reason": "ok", "status": "valid",
+        "confidence": 0.95, "role": False, "personal": False,
+        "catch_all": False, "smtp_code": 250, "detail": ""})
 
 
 class FakeResponse:

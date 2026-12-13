@@ -5,7 +5,9 @@ from urllib.parse import urljoin
 
 import requests
 
+from app import email_verification
 from app.config import settings
+from app.email_verification import SqliteSuppressionStore, pre_send_check
 
 logger = logging.getLogger(__name__)
 RESEND_API_URL = "https://api.resend.com/emails"
@@ -15,9 +17,43 @@ def email_is_configured() -> bool:
     return bool(settings.resend_api_key and settings.email_from)
 
 
+def _store() -> SqliteSuppressionStore:
+    return SqliteSuppressionStore(settings.database_path)
+
+
+def email_delivery_stats() -> dict:
+    """Attempted/sent/bounced/skipped counters and bounce_rate."""
+    return _store().stats()
+
+
+def record_resend_event(to: str, event: str, bounce: dict | None = None):
+    """Record a Resend delivery event (bounced/complained/suppressed).
+
+    Permanent events suppress the address forever; soft bounces pause
+    it and suppress after the attempt budget. Call this from a Resend
+    webhook handler / event sync so bounces feed the suppression list.
+    """
+    kind = _store().record_event(to, event, bounce)
+    logger.info("Resend event %s for %s classified as %s; stats=%s",
+                event, to, kind, email_delivery_stats())
+    return kind
+
+
 def _send_email(to: str, subject: str, html: str, attachments: list[dict] | None = None) -> bool:
     if not settings.resend_api_key or not settings.email_from:
         logger.info("Email delivery skipped: Resend is not configured")
+        return False
+    store = _store()
+    # Transactional mail to a paying customer: a DNS-over-HTTPS outage
+    # (mx_unverified) or a blocked SMTP probe (unverified) must not
+    # block delivery; only definitive evidence (invalid syntax, no MX,
+    # user unknown, mailbox full, suppression list) skips the send.
+    sendable, reason, _verification = pre_send_check(
+        to, store, allow_unverified_mx=True,
+        log=lambda message: logger.warning(message))
+    if not sendable:
+        logger.warning("Email delivery skipped for %s: %s; stats=%s",
+                       to, reason, store.stats())
         return False
     payload = {"from": settings.email_from, "to": [to], "subject": subject, "html": html}
     if attachments:
@@ -30,12 +66,31 @@ def _send_email(to: str, subject: str, html: str, attachments: list[dict] | None
             timeout=12,
         )
         response.raise_for_status()
+        store.record_attempt(sent=True)
+        logger.info("Email accepted by Resend for %s; stats=%s", to, store.stats())
         return True
-    except requests.RequestException:
-        logger.exception("Email delivery failed")
+    except requests.RequestException as exc:
+        # A synchronous Resend rejection naming suppression/invalid
+        # recipient is definitive: never try that address again.
+        body = ""
+        if exc.response is not None:
+            try:
+                body = exc.response.text or ""
+            except Exception:
+                body = ""
+        lowered = body.lower()
+        if "suppress" in lowered:
+            store.record_permanent(to, "suppressed")
+            store.record_attempt(bounced=True)
+        elif any(hint in lowered for hint in
+                 email_verification._USER_UNKNOWN_HINTS +
+                 email_verification._MAILBOX_FULL_HINTS):
+            store.record_permanent(to, "hard_bounce")
+            store.record_attempt(bounced=True)
+        else:
+            store.record_attempt()
+        logger.exception("Email delivery failed for %s; stats=%s", to, store.stats())
         return False
-
-
 def send_order_access_email(to: str, order_id: str, access_token: str) -> bool:
     portal_url = urljoin(settings.app_base_url.rstrip("/") + "/", "portal")
     html = f"""
