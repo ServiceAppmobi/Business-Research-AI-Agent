@@ -4,16 +4,42 @@ from app.config import settings
 from app.languages import SUPPORTED_LANGUAGES
 from app.schemas import ResearchRequest, ResearchReport
 from app.research import search_web
+from app.ai_provider import chinese_chat_json, chinese_provider
+
+def _generate_json(prompt: str) -> tuple[dict, str]:
+    """Chinese provider first (public text, sanitized), Gemini fallback.
+
+    Returns (parsed_json, engine_name). Raises RuntimeError if no provider
+    is configured or every configured provider fails.
+    """
+    errors = []
+    if chinese_provider():
+        text, engine, error = chinese_chat_json(prompt)
+        if text:
+            try:
+                return json.loads(text), engine
+            except (ValueError, TypeError) as exc:
+                errors.append(f"{engine}: invalid JSON ({exc})")
+        elif error:
+            errors.append(f"{engine}: {error}")
+    if settings.gemini_api_key:
+        response = genai.Client(api_key=settings.gemini_api_key).models.generate_content(
+            model=settings.gemini_model,
+            contents=prompt,
+            config={"response_mime_type": "application/json"},
+        )
+        return json.loads(response.text), "gemini"
+    if errors:
+        raise RuntimeError("AI provider failed and no Gemini fallback configured: " + "; ".join(errors))
+    raise RuntimeError("No AI provider configured: set QWEN_API_KEY, DEEPSEEK_API_KEY or GEMINI_API_KEY")
+
 
 def generate_report(request: ResearchRequest, plan: str = "professional") -> ResearchReport:
-    if not settings.gemini_api_key:
-        raise RuntimeError("GEMINI_API_KEY is not configured")
 
     sources = search_web(
         request.company, request.industry, request.target_market, request.research_goal
     )
     language_name = SUPPORTED_LANGUAGES[request.language]
-    client = genai.Client(api_key=settings.gemini_api_key)
 
     source_context = "\n".join(
         f"[S{i}] {source['title']} | {source['url']}\n{source['snippet']}"
@@ -57,12 +83,7 @@ The competitor_landscape must be empty if competitor analysis is disabled.
 Do not include a citations field; citations are attached from retrieved source records.
 """
 
-    response = client.models.generate_content(
-        model=settings.gemini_model,
-        contents=prompt,
-        config={"response_mime_type": "application/json"},
-    )
-    data = json.loads(response.text)
+    data, _engine = _generate_json(prompt)
     data["citations"] = [
         {"title": s["title"], "url": s["url"], "snippet": s["snippet"]}
         for s in sources
@@ -79,8 +100,6 @@ def find_business_leads(request):
     from app.research import search_business_leads
     from app.schemas import LeadFinderResponse
 
-    if not settings.gemini_api_key:
-        raise RuntimeError("GEMINI_API_KEY is not configured")
     sources = search_business_leads(
         request.industry, request.target_market, request.ideal_customer
     )
@@ -112,16 +131,11 @@ Ideal customer: {request.ideal_customer}
 Sources:
 {source_context}
 """
-    response = genai.Client(api_key=settings.gemini_api_key).models.generate_content(
-        model=settings.gemini_model,
-        contents=prompt,
-        config={"response_mime_type": "application/json"},
-    )
-    data = json.loads(response.text)
+    data, engine = _generate_json(prompt)
     valid_urls = {s["url"] for s in sources}
     for lead in data.get("leads", []):
         lead["source_urls"] = [u for u in lead.get("source_urls", []) if u in valid_urls]
     data["leads"] = data.get("leads", [])[:request.max_results]
-    data["research_method"] = "Tavily public web search plus Gemini company-level qualification."
+    data["research_method"] = f"Tavily public web search plus AI ({engine}) company-level qualification."
     data.setdefault("disclaimer", "Leads are research candidates, not verified prospects or endorsements. Validate fit and contact routes before outreach.")
     return LeadFinderResponse.model_validate(data)
