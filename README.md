@@ -1,13 +1,13 @@
 # AI Business Research Agent
 
-Multilingual business research reports powered by Google Gemini, Tavily web research, and Stripe Checkout.
+Multilingual business research reports powered by Qwen/DeepSeek (default, public text) with Google Gemini fallback, Tavily web research, and Stripe Checkout.
 
 ## Current features
 
 - FastAPI API and health endpoint
 - 11 output languages: English, Spanish, Portuguese, German, French, Simplified Chinese, Arabic, Hindi, Japanese, Indonesian, and Polish
 - Tavily web search using five targeted queries and up to 15 deduplicated source records
-- Gemini synthesis with source IDs, uncertainty handling, and separation of facts from assumptions
+- AI synthesis (Qwen/DeepSeek by default, Gemini fallback) with source IDs, uncertainty handling, and separation of facts from assumptions
 - B2B Lead Finder using public company-level web sources
 - Stripe Checkout for one-time report purchases with three report tiers: Basic PLN 49, Professional PLN 99, Premium PLN 199
 - Signed Stripe webhook handling with persistent event-ID idempotency and retry recovery
@@ -29,7 +29,8 @@ Lead Finder returns research candidates based on public company-level snippets. 
 
 ## Configuration
 
-- `GEMINI_API_KEY` and `GEMINI_MODEL`: Google Gemini API
+- `GEMINI_API_KEY` and `GEMINI_MODEL`: Google Gemini API (fallback)
+- `QWEN_API_KEY` / `DEEPSEEK_API_KEY`: Chinese text AI, the default for this public research text when set (Qwen `qwen-flash` via the Singapore OpenAI-compatible endpoint first, then DeepSeek `deepseek-chat`); optional `QWEN_BASE_URL`/`QWEN_MODEL`/`DEEPSEEK_BASE_URL`/`DEEPSEEK_MODEL` overrides. E-mail addresses and phone numbers are stripped from prompts before sending; personal/GDPR data must never go through these providers. `AI_TEXT_PROVIDER=gemini` disables the Chinese provider (`qwen`/`deepseek` force one). With no Chinese key set, behaviour is Gemini-only as before. On Render, set the keys in the service environment (`render.yaml` declares them `sync: false`).
 - `TAVILY_API_KEY`: Tavily web search API
 - `STRIPE_SECRET_KEY`: Stripe account API key
 - `STRIPE_WEBHOOK_SECRET`: signing secret for this app's Stripe webhook endpoint
@@ -50,7 +51,7 @@ Never commit API keys. Configure secrets only in the hosting provider's private 
 
 ## Local setup
 
-Python 3.11+, Gemini API access, Tavily API access for live search, and a Stripe account with Checkout enabled.
+Python 3.11+, Qwen/DeepSeek or Gemini API access, Tavily API access for live search, and a Stripe account with Checkout enabled.
 
 ```bash
 python -m venv .venv
@@ -89,7 +90,7 @@ The SQLite startup migration adds the token-hash column to existing databases. O
 
 ## Deployment
 
-The Render blueprint uses a persistent disk mounted at `/var/data` for SQLite order storage. This requires a Render plan that supports persistent disks and may incur hosting costs. Configure `GEMINI_API_KEY`, `TAVILY_API_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `APP_BASE_URL`, and `DATABASE_PATH` in the host's private environment settings.
+The Render blueprint uses a persistent disk mounted at `/var/data` for SQLite order storage. This requires a Render plan that supports persistent disks and may incur hosting costs. Configure `QWEN_API_KEY` and/or `DEEPSEEK_API_KEY` (default provider), `GEMINI_API_KEY` (fallback), `TAVILY_API_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `APP_BASE_URL`, and `DATABASE_PATH` in the host's private environment settings.
 
 Create a new Stripe webhook endpoint pointing to `https://YOUR_HOST/webhook/stripe` and subscribe to:
 

@@ -13,6 +13,16 @@ services:
     envVars:
       - key: GEMINI_API_KEY
         sync: false
+      - key: QWEN_API_KEY
+        sync: false
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: AI_TEXT_PROVIDER
+        value: auto
+      - key: QWEN_MODEL
+        value: qwen-flash
+      - key: DEEPSEEK_MODEL
+        value: deepseek-chat
       - key: TAVILY_API_KEY
         sync: false
       - key: STRIPE_SECRET_KEY
